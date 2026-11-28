@@ -16,6 +16,8 @@ const COALESCE_MS = 150;
 
 /** The deepest zoom the renderer is asked to draw. */
 const MAX_ZOOM = 22;
+/** How long a replaced half stays up. Matches `HANDOVER_MS` in android-vectortile. */
+const HANDOVER_MS = 900;
 
 export interface VectorTileRasteriserOptions {
     /** Edge of a rendered tile in CSS pixels. The map's own preference wins. */
@@ -79,6 +81,17 @@ class Rasterisation implements VectorStyleRasterisation {
     private redrawTimer: ReturnType<typeof setTimeout> | null = null;
     private groundGeneration = 0;
     private labelGeneration = 0;
+    /**
+     * The layers currently mounted for each half: normally one, briefly two.
+     *
+     * Changing a raster layer's source is remove-then-add on the map, so the
+     * half would vanish -- and the map show the deepest tile it still has,
+     * magnified -- for as long as the new source takes its first tiles. The
+     * replacement goes up alongside under its own id and the old one comes
+     * down a moment later, as in `VectorTileLayer`.
+     */
+    private readonly mountedGround: string[] = [];
+    private readonly mountedLabels: string[] = [];
     private credits: AttributionRule[] = [];
     /** CSS px one tile covers on screen. */
     private tileSize: number;
@@ -142,8 +155,19 @@ class Rasterisation implements VectorStyleRasterisation {
         this.tileServer.unregister(this.groundRoute);
         this.tileServer.unregister(this.labelRoute);
         current?.dispose();
-        this.host.removeRaster(`${this.groupId}-geom`);
-        this.host.removeRaster(`${this.groupId}-labels`);
+        for (const id of [...this.mountedGround, ...this.mountedLabels]) this.host.removeRaster(id);
+        this.mountedGround.length = 0;
+        this.mountedLabels.length = 0;
+    }
+
+    private handOver(state: RasterLayerState, mounted: string[]): void {
+        if (mounted[mounted.length - 1] === state.id) return;
+        this.host.upsertRaster(state);
+        mounted.push(state.id);
+        setTimeout(() => {
+            if (this.disposed) return;
+            while (mounted.length > 1) this.host.removeRaster(mounted.shift()!);
+        }, HANDOVER_MS);
     }
 
     // MARK: - private
@@ -203,7 +227,7 @@ class Rasterisation implements VectorStyleRasterisation {
         created.onGlyphsLoaded = () => {
             if (this.disposed || this.provider !== created) return;
             this.labelGeneration += 1;
-            this.host.upsertRaster(this.labelState());
+            this.handOver(this.labelState(), this.mountedLabels);
         };
 
         if (affects === 'ground' || affects === 'both') this.groundGeneration += 1;
@@ -211,14 +235,14 @@ class Rasterisation implements VectorStyleRasterisation {
         previous?.dispose();
 
         if (created.diagnostics.length > 0) this.host.report(created.diagnostics);
-        if (affects === 'ground' || affects === 'both') this.host.upsertRaster(this.groundState());
-        if (affects === 'labels' || affects === 'both') this.host.upsertRaster(this.labelState());
+        if (affects === 'ground' || affects === 'both') this.handOver(this.groundState(), this.mountedGround);
+        if (affects === 'labels' || affects === 'both') this.handOver(this.labelState(), this.mountedLabels);
     }
 
     /** Geometry only, drawn below everything, never invalidated by glyphs. */
     private groundState(): RasterLayerState {
         return createRasterLayerState({
-            id: `${this.groupId}-geom`,
+            id: `${this.groupId}-geom-g${this.groundGeneration}`,
             source: {
                 type: 'UrlTemplate',
                 template: this.tileServer.urlTemplate({
@@ -232,7 +256,8 @@ class Rasterisation implements VectorStyleRasterisation {
                 scheme: TileScheme.XYZ,
             },
             // Under everything the app declared, and under the labels.
-            // A style *is* the basemap here.
+            // A style *is* the basemap here. Every generation at the same
+            // level: both draw the same map.
             zIndex: -2,
         });
     }
@@ -240,7 +265,7 @@ class Rasterisation implements VectorStyleRasterisation {
     /** The transparent overlay the glyphs land on. */
     private labelState(): RasterLayerState {
         return createRasterLayerState({
-            id: `${this.groupId}-labels`,
+            id: `${this.groupId}-labels-g${this.labelGeneration}`,
             source: {
                 type: 'UrlTemplate',
                 template: this.tileServer.urlTemplate({
