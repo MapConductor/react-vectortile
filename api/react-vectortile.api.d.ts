@@ -3,7 +3,16 @@ import { StyleRules, VectorStyleRasteriser, StyleAffects, VectorStyleRasterisati
 import { MapStyleHost } from '@mapconductor/js-sdk-core';
 
 interface VectorTileLayerProps {
-    /** A `style.json` URL, its raw text, or the parsed object. */
+    /**
+     * A `style.json` URL, its raw text, or the parsed object.
+     *
+     * A vector source may name a PMTiles archive the way MapLibre does --
+     * `"url": "pmtiles://https://…/file.pmtiles"`, or
+     * `"tiles": ["pmtiles://<archive>/{z}/{x}/{y}"]` -- on every map. The
+     * archive is read a range at a time, so the server has to support HTTP
+     * `Range`; its zoom range and bounds come from its header unless the
+     * style sets them.
+     */
     style: string | object;
     /**
      * Adjustments applied to the style before anything is drawn -- the same
@@ -39,7 +48,10 @@ interface VectorTileLayerProps {
     opacity?: number;
     visible?: boolean;
     maxZoom?: number;
-    /** Headers sent with every source tile request — auth tokens, API keys. */
+    /**
+     * Headers sent with every source tile request — auth tokens, API keys.
+     * A PMTiles archive is read with them too.
+     */
     headers?: Record<string, string>;
     /**
      * Reasons the style may not render as intended: undrawn layer types,

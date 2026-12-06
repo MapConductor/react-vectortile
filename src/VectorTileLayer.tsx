@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+    LocalTileServer,
     TileServerRegistry,
     createRasterLayerState,
     TileScheme,
@@ -7,13 +8,23 @@ import {
     VectorStyleSupportKey,
     type AttributionRule,
     type RasterLayerState,
+    type TileProvider,
 } from '@mapconductor/js-sdk-core';
 import { RasterLayer, useMapServiceRegistry } from '@mapconductor/js-sdk-react';
-import { VectorTileProvider } from '../vendor/vectortile/dist/index.js';
+import { PMTilesSources, VectorTileProvider } from '../vendor/vectortile/dist/index.js';
 import { NO_STYLE_RULES, type StyleRules } from '@mapconductor/js-vectorstyle';
 
 export interface VectorTileLayerProps {
-    /** A `style.json` URL, its raw text, or the parsed object. */
+    /**
+     * A `style.json` URL, its raw text, or the parsed object.
+     *
+     * A vector source may name a PMTiles archive the way MapLibre does --
+     * `"url": "pmtiles://https://…/file.pmtiles"`, or
+     * `"tiles": ["pmtiles://<archive>/{z}/{x}/{y}"]` -- on every map. The
+     * archive is read a range at a time, so the server has to support HTTP
+     * `Range`; its zoom range and bounds come from its header unless the
+     * style sets them.
+     */
     style: string | object;
     /**
      * Adjustments applied to the style before anything is drawn -- the same
@@ -49,7 +60,10 @@ export interface VectorTileLayerProps {
     opacity?: number;
     visible?: boolean;
     maxZoom?: number;
-    /** Headers sent with every source tile request — auth tokens, API keys. */
+    /**
+     * Headers sent with every source tile request — auth tokens, API keys.
+     * A PMTiles archive is read with them too.
+     */
     headers?: Record<string, string>;
     /**
      * Reasons the style may not render as intended: undrawn layer types,
@@ -339,10 +353,23 @@ export function VectorTileLayer({
     useEffect(() => {
         if (!direct) return;
         let cancelled = false;
+        const releases: (() => void)[] = [];
+        const release = () => releases.splice(0).forEach((done) => done());
         void drawnStyle(onDiagnostics)
-            .then((document) => {
-                if (cancelled) return;
-                direct.showStyle(document, styleAttributions(document));
+            .then(async (document) => {
+                // `pmtiles://` sources: not every map reads them (Mapbox does
+                // not), so the archives are read here and their tiles served
+                // from the local tile server, the same way on every map.
+                // Opening an archive reads it, so the style is shown once that
+                // is done.
+                const shown = PMTilesSources.mayName(document)
+                    ? await servePMTiles(document, headers, tileServer, releases)
+                    : document;
+                if (cancelled) {
+                    release();
+                    return;
+                }
+                direct.showStyle(shown, styleAttributions(document));
                 onDiagnostics?.(['direct: the map draws the style itself']);
             })
             .catch((error: unknown) => {
@@ -351,6 +378,9 @@ export function VectorTileLayer({
         return () => {
             cancelled = true;
             direct.clearStyle();
+            // After the clear's grace period, so that a remount handing the
+            // same style straight back never finds its tiles gone.
+            setTimeout(release, PMTILES_RELEASE_MS);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [direct, drawnKey]);
@@ -476,6 +506,67 @@ export function VectorTileLayer({
             ))}
         </>
     );
+}
+
+/**
+ * How long a served archive outlives the layer that showed it: longer than
+ * the grace period `VectorStyleSupport.clearStyle` waits before restoring
+ * the map's own design.
+ */
+const PMTILES_RELEASE_MS = 1_000;
+
+/** Archives served to maps that draw a style themselves, by route. */
+const pmtilesRoutes = new Map<string, number>();
+
+/**
+ * `style` with its PMTiles sources served from the local tile server, for a
+ * map that draws the style itself.
+ *
+ * A route per archive, named after the archive rather than after this layer:
+ * the style handed over has to be the same text every time the same style is
+ * shown, or a map that rebuilds on a design change would remount this layer
+ * by the change it caused, and do so without end. Layers showing the same
+ * archive share the route, and the last one to go takes it down.
+ *
+ * Tiles go out as stored MVT. Where the archive has none, the answer is an
+ * empty tile -- which every map reads as "nothing here" -- rather than the
+ * tile server's transparent picture, which is not a vector tile.
+ */
+async function servePMTiles(
+    style: string | object,
+    headers: Record<string, string> | undefined,
+    tileServer: LocalTileServer,
+    releases: (() => void)[],
+): Promise<object> {
+    if (!LocalTileServer.isServiceWorkerSupported()) {
+        throw new Error('a PMTiles source needs the local tile server, which needs a secure context');
+    }
+    tileServer.startServiceWorker('/tile-sw.js');
+    await tileServer.waitForController();
+    const sources = new PMTilesSources(headers);
+    const served = await sources.rewriteServedBy(style, (token) => {
+        const routeId = `vectortile-pmtiles-${token}`;
+        const provider: TileProvider = {
+            renderTile: async (request) =>
+                (await sources.servedTile(token, request.z, request.x, request.y)) ?? new Uint8Array(0),
+        };
+        const count = pmtilesRoutes.get(routeId) ?? 0;
+        if (count === 0) tileServer.register(routeId, provider);
+        pmtilesRoutes.set(routeId, count + 1);
+        releases.push(() => {
+            const left = (pmtilesRoutes.get(routeId) ?? 1) - 1;
+            if (left > 0) {
+                pmtilesRoutes.set(routeId, left);
+                return;
+            }
+            pmtilesRoutes.delete(routeId);
+            tileServer.unregister(routeId);
+        });
+        // The map fetches tiles from its own worker, which resolves nothing
+        // against the page.
+        return `${location.origin}${tileServer.urlTemplate({ routeId, tileSize: 512 })}`;
+    });
+    return JSON.parse(served) as object;
 }
 
 /** Device pixels per CSS pixel, clamped to something sane. */

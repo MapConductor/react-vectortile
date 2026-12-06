@@ -42,7 +42,8 @@
   "dependencies": {
     "@mapconductor/js-sdk-core": "^0.5.0",
     "@mapconductor/js-sdk-react": "^0.5.0",
-    "@mapconductor/js-vectorstyle": "^0.5.0"
+    "@mapconductor/js-vectorstyle": "^0.5.0",
+    "pmtiles": "^4.5.0"
   },
   "peerDependencies": {
     "react": "^18.0.0 || ^19.0.0"
