@@ -1,7 +1,7 @@
 {
   "repository": "MapConductor/vectortile",
-  "tag": "v0.5.0",
+  "tag": "v0.5.1",
   "assets": {
-    "vectortile-web.tgz": "9f0f4bdefecceff1669c5df92a801518dcd413f343337ad81852097656572225"
+    "vectortile-web.tgz": "1d48f0458e5616288c3ba654cc405e7739d9b2211426d2482a8b6026a10c5a48"
   }
 }
