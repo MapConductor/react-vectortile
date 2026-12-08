@@ -547,8 +547,10 @@ async function servePMTiles(
     const served = await sources.rewriteServedBy(style, (token) => {
         const routeId = `vectortile-pmtiles-${token}`;
         const provider: TileProvider = {
-            renderTile: async (request) =>
-                (await sources.servedTile(token, request.z, request.x, request.y)) ?? new Uint8Array(0),
+            // The signal gives up the range read when the map no longer
+            // wants the tile.
+            renderTile: async (request, signal) =>
+                (await sources.servedTile(token, request.z, request.x, request.y, signal)) ?? new Uint8Array(0),
         };
         const count = pmtilesRoutes.get(routeId) ?? 0;
         if (count === 0) tileServer.register(routeId, provider);
