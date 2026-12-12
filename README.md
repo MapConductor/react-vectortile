@@ -6,10 +6,11 @@ display one — including the several that cannot read a vector style at all
 
 This package is a thin React component. The renderer itself is a Rust/wasm
 build from [MapConductor/vectortile](https://github.com/MapConductor/vectortile),
-shipped inside this package under `vendor/`. `npm run build` fetches it from the
-release pinned in `scripts/vector-assets.json` and checks its SHA-256. To use a
-local build instead, set `MAPCONDUCTOR_VECTORTILE_DIR` to a checkout of
-mapconductor-vectortile.
+shipped in `@mapconductor/js-vectortile` (a dependency) under `vendor/`. That
+package's build fetches it from the release pinned in its
+`scripts/vector-assets.json` and checks its SHA-256. To use a local build
+instead, set `MAPCONDUCTOR_VECTORTILE_DIR` to a checkout of
+mapconductor-vectortile when building js-vectortile.
 
 ```tsx
 import { VectorTileLayer } from '@mapconductor/react-vectortile';
