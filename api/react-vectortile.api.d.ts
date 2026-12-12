@@ -1,6 +1,6 @@
 import React from 'react';
-import { StyleRules, VectorStyleRasteriser, StyleAffects, VectorStyleRasterisation } from '@mapconductor/js-vectorstyle';
-import { MapStyleHost } from '@mapconductor/js-sdk-core';
+import { StyleRules } from '@mapconductor/js-vectorstyle';
+export { VectorTileRasteriser, VectorTileRasteriserOptions } from '@mapconductor/js-vectortile';
 
 interface VectorTileLayerProps {
     /**
@@ -97,40 +97,5 @@ interface VectorTileLayerProps {
  */
 declare function VectorTileLayer({ style, rules, tileSize: requestedTileSize, opacity, visible, maxZoom, headers, onDiagnostics, asBasemap, }: VectorTileLayerProps): React.ReactElement | null;
 
-interface VectorTileRasteriserOptions {
-    /** Edge of a rendered tile in CSS pixels. The map's own preference wins. */
-    readonly tileSize?: number;
-    /** Sent with every source-tile, sprite and glyph request. */
-    readonly headers?: Record<string, string>;
-    /** Where the renderer's `.wasm` is served from, if not the default. */
-    readonly wasmUrl?: string | URL;
-    /** Path the tile service worker is registered from. */
-    readonly serviceWorkerPath?: string;
-}
-/**
- * Draws a vector style for a map that cannot read one.
- *
- * ```tsx
- * <GoogleMapView
- *     state={state}
- *     mapStyle={createVectorStyle({ rules, rasteriser: new VectorTileRasteriser() })}
- * />
- * ```
- *
- * Google Maps, MapKit, HERE, ArcGIS, Leaflet, OpenLayers and the rest have
- * no vector renderer. This renders the same compiled document to tiles in
- * the browser and mounts them as the basemap, so the adjustments an app
- * writes once produce the same map on every backend. MapLibre, Mapbox and
- * MapTiler never call it — they are handed the document itself.
- *
- * ios-vectortile の `VectorTileRasteriser`、android-vectortile の同名クラスと
- * 対応する。世代の付け方、地と文字の分け方、restyle のまとめ方まで揃えてある。
- */
-declare class VectorTileRasteriser implements VectorStyleRasteriser {
-    private readonly options;
-    constructor(options?: VectorTileRasteriserOptions);
-    install(host: MapStyleHost, styleJson: string, _affects: StyleAffects): VectorStyleRasterisation;
-}
-
-export { VectorTileLayer, VectorTileRasteriser };
-export type { VectorTileLayerProps, VectorTileRasteriserOptions };
+export { VectorTileLayer };
+export type { VectorTileLayerProps };
