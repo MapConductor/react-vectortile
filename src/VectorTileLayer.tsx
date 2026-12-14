@@ -15,6 +15,7 @@ import {
     PMTilesSources,
     VectorTileProvider,
     devicePixelRatioClamped,
+    serveGeoPackages,
     servePMTiles,
     styleAttributions,
     styleText,
@@ -31,6 +32,11 @@ export interface VectorTileLayerProps {
      * archive is read a range at a time, so the server has to support HTTP
      * `Range`; its zoom range and bounds come from its header unless the
      * style sets them.
+     *
+     * A source may also name a GeoPackage's feature tables --
+     * `"url": "geopackage://https://…/file.gpkg"` -- each table a source layer
+     * named after it. They are cut into vector tiles as the map asks for
+     * them, reading only the rows a tile needs.
      */
     style: string | object;
     /**
@@ -163,6 +169,8 @@ export function VectorTileLayer({
 
     const tileServer = useMemo(() => TileServerRegistry.get(), []);
     const providerRef = useRef<VectorTileProvider | null>(null);
+    /** Takes down the GeoPackage routes the rasterised style reads from. */
+    const geoPackageReleases = useRef<(() => void)[]>([]);
     const [ready, setReady] = useState(false);
 
     /**
@@ -260,8 +268,21 @@ export function VectorTileLayer({
             tileServer.startServiceWorker('/tile-sw.js');
             await tileServer.waitForController();
 
+            const releases: (() => void)[] = [];
+            const style = await serveGeoPackages(
+                await drawnStyle(onDiagnostics),
+                headers,
+                tileServer,
+                releases,
+                onDiagnostics,
+            );
+            if (cancelled) {
+                releases.forEach((done) => done());
+                return;
+            }
+            geoPackageReleases.current = releases;
             const provider = await VectorTileProvider.create({
-                style: await drawnStyle(onDiagnostics),
+                style,
                 tileSize: pixelTileSize,
                 displayTileSize: tileSize,
                 cacheBytes: 48 * 1024 * 1024,
@@ -302,6 +323,7 @@ export function VectorTileLayer({
             tileServer.unregister(labelRoute);
             providerRef.current?.dispose();
             providerRef.current = null;
+            geoPackageReleases.current.splice(0).forEach((done) => done());
         };
         // `style` is handled by the restyle effect below, not by rebuilding.
         // `headers` and `onDiagnostics` are deliberately not dependencies: a new
@@ -323,10 +345,12 @@ export function VectorTileLayer({
                 // not), so the archives are read here and their tiles served
                 // from the local tile server, the same way on every map.
                 // Opening an archive reads it, so the style is shown once that
-                // is done.
-                const shown = PMTilesSources.mayName(document)
-                    ? await servePMTiles(document, headers, tileServer, releases)
-                    : document;
+                // is done. `geopackage://` sources: no map reads them, so the
+                // same.
+                const withGeoPackages = await serveGeoPackages(document, headers, tileServer, releases, onDiagnostics);
+                const shown = PMTilesSources.mayName(withGeoPackages)
+                    ? await servePMTiles(withGeoPackages, headers, tileServer, releases)
+                    : withGeoPackages;
                 if (cancelled) {
                     release();
                     return;
@@ -362,9 +386,16 @@ export function VectorTileLayer({
         appliedStyleKey.current = drawnKey;
 
         let cancelled = false;
+        const releases: (() => void)[] = [];
         drawnStyle(onDiagnostics)
+            .then((document) => serveGeoPackages(document, headers, tileServer, releases, onDiagnostics))
             .then((document) => provider.setStyle(document))
             .then((diagnostics) => {
+                // The routes the previous style read from go once the tiles
+                // drawn from them have been replaced.
+                const previous = geoPackageReleases.current;
+                geoPackageReleases.current = releases;
+                setTimeout(() => previous.forEach((done) => done()), HANDOVER_MS);
                 if (cancelled) return;
                 if (diagnostics.length > 0) onDiagnostics?.(diagnostics);
                 setCredits(provider.attributions.map((attribution) => ({ attribution })));

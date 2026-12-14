@@ -12,6 +12,11 @@ interface VectorTileLayerProps {
      * archive is read a range at a time, so the server has to support HTTP
      * `Range`; its zoom range and bounds come from its header unless the
      * style sets them.
+     *
+     * A source may also name a GeoPackage's feature tables --
+     * `"url": "geopackage://https://…/file.gpkg"` -- each table a source layer
+     * named after it. They are cut into vector tiles as the map asks for
+     * them, reading only the rows a tile needs.
      */
     style: string | object;
     /**
