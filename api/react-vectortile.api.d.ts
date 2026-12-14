@@ -52,6 +52,16 @@ interface VectorTileLayerProps {
     tileSize?: number;
     opacity?: number;
     visible?: boolean;
+    /**
+     * Where the layer sits among the map's raster layers: a higher value is
+     * drawn above a lower one, and layers with the same value stack in the
+     * order they were added. The ground and the labels share it, so a raster
+     * layer placed above this one covers the labels too.
+     *
+     * Not used with `asBasemap` on a map that draws the style itself: the
+     * style is then the map, beneath every layer.
+     */
+    zIndex?: number;
     maxZoom?: number;
     /**
      * Headers sent with every source tile request — auth tokens, API keys.
@@ -100,7 +110,7 @@ interface VectorTileLayerProps {
  * <VectorTileLayer style="https://example.com/style.json" opacity={0.9} />
  * ```
  */
-declare function VectorTileLayer({ style, rules, tileSize: requestedTileSize, opacity, visible, maxZoom, headers, onDiagnostics, asBasemap, }: VectorTileLayerProps): React.ReactElement | null;
+declare function VectorTileLayer({ style, rules, tileSize: requestedTileSize, opacity, visible, zIndex, maxZoom, headers, onDiagnostics, asBasemap, }: VectorTileLayerProps): React.ReactElement | null;
 
 export { VectorTileLayer };
 export type { VectorTileLayerProps };

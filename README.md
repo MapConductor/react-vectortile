@@ -37,6 +37,7 @@ The [live demo](https://demo-react.mapconductor.com/maplibre/vector-tile/en) ren
 | `style` | — | A `style.json` URL, its raw text, or the parsed object. |
 | `tileSize` | `512` | Output tile size in pixels. |
 | `opacity` | `1` | |
+| `zIndex` | `0` | Order among raster layers; the labels share it. |
 | `visible` | `true` | |
 | `maxZoom` | `22` | |
 | `headers` | — | Sent with every source tile request — auth tokens, API keys. |

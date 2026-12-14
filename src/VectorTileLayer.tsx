@@ -72,6 +72,16 @@ export interface VectorTileLayerProps {
     tileSize?: number;
     opacity?: number;
     visible?: boolean;
+    /**
+     * Where the layer sits among the map's raster layers: a higher value is
+     * drawn above a lower one, and layers with the same value stack in the
+     * order they were added. The ground and the labels share it, so a raster
+     * layer placed above this one covers the labels too.
+     *
+     * Not used with `asBasemap` on a map that draws the style itself: the
+     * style is then the map, beneath every layer.
+     */
+    zIndex?: number;
     maxZoom?: number;
     /**
      * Headers sent with every source tile request — auth tokens, API keys.
@@ -129,6 +139,7 @@ export function VectorTileLayer({
     tileSize: requestedTileSize,
     opacity = 1,
     visible = true,
+    zIndex = 0,
     maxZoom = 22,
     headers,
     onDiagnostics,
@@ -253,10 +264,8 @@ export function VectorTileLayer({
     opacityRef.current = opacity;
     const visibleRef = useRef(visible);
     visibleRef.current = visible;
-
-    // Strictly increasing, so a replacement always stacks above what it
-    // replaces. Restyles and glyph arrivals both draw from it.
-    const labelDepth = useRef(0);
+    const zIndexRef = useRef(zIndex);
+    zIndexRef.current = zIndex;
 
     // The service worker has to be controlling the page before any tile request
     // is made, otherwise the first requests 404 before the route exists.
@@ -435,7 +444,7 @@ export function VectorTileLayer({
             },
             opacity: clamp(opacityRef.current),
             visible: visibleRef.current,
-            zIndex: 0,
+            zIndex: zIndexRef.current,
         });
         setGrounds((prev) => [...prev, next]);
         const timer = setTimeout(() => setGrounds((prev) => prev.slice(-1)), HANDOVER_MS);
@@ -444,12 +453,11 @@ export function VectorTileLayer({
     }, [ready, styleVersion, credits, tileSize, pixelTileSize, declaredTileSize, maxZoom, groundRoute]);
 
     /**
-     * The labels: replaced on a restyle and on every glyph arrival, always
-     * above the ground and above the generation it takes over from.
+     * The labels: replaced on a restyle and on every glyph arrival, added
+     * after the ground and after the generation they take over from.
      */
     useEffect(() => {
         if (!ready) return;
-        labelDepth.current += 1;
         const next = createRasterLayerState({
             id: `${labelRoute}-s${styleVersion}-g${glyphGeneration}`,
             source: {
@@ -469,7 +477,13 @@ export function VectorTileLayer({
             },
             opacity: clamp(opacityRef.current),
             visible: visibleRef.current,
-            zIndex: 1000 + labelDepth.current,
+            // The ground's own value: equal values stack in the order the
+            // layers were added, and a label generation is always added after
+            // the ground it goes with and after the generation it replaces
+            // (every change that makes a ground makes labels too). A value
+            // above the ground's would lift the labels over any raster layer
+            // placed between them.
+            zIndex: zIndexRef.current,
         });
         setLabels((prev) => [...prev, next]);
         const timer = setTimeout(() => setLabels((prev) => prev.slice(-1)), HANDOVER_MS);
@@ -477,20 +491,23 @@ export function VectorTileLayer({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [ready, styleVersion, glyphGeneration, credits, tileSize, pixelTileSize, declaredTileSize, maxZoom, labelRoute]);
 
-    // Pushed onto the existing states rather than rebuilding them: opacity and
-    // visibility do not change what a tile contains, so nothing has to refetch.
+    // Pushed onto the existing states rather than rebuilding them: opacity,
+    // visibility and stacking do not change what a tile contains, so nothing
+    // has to refetch. A moved layer keeps its place among equal values, so the
+    // labels stay above the ground.
     useEffect(() => {
         for (const state of [...grounds, ...labels]) {
             state.opacity = clamp(opacity);
             state.visible = visible;
+            state.zIndex = zIndex;
         }
-    }, [grounds, labels, opacity, visible]);
+    }, [grounds, labels, opacity, visible, zIndex]);
 
     if (direct || grounds.length === 0) return null;
     return (
         <>
-            {/* Ground first: the providers that ignore zIndex stack in mount
-                order, so the labels have to be added after the ground. */}
+            {/* Ground first: both halves share a zIndex, and equal values
+                stack in mount order, so the labels are added after the ground. */}
             {grounds.map((state) => (
                 <RasterLayer key={state.id} state={state} />
             ))}
