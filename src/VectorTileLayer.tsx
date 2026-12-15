@@ -73,10 +73,10 @@ export interface VectorTileLayerProps {
     opacity?: number;
     visible?: boolean;
     /**
-     * Where the layer sits among the map's raster layers: a higher value is
-     * drawn above a lower one, and layers with the same value stack in the
-     * order they were added. The ground and the labels share it, so a raster
-     * layer placed above this one covers the labels too.
+     * Where the ground sits among the map's raster layers; a higher value is
+     * drawn above a lower one. The labels are drawn 1000 above it, so they
+     * stay over the ground of the layers around it. android-vectortile's and
+     * ios-vectortile's `zIndex` mean the same.
      *
      * Not used with `asBasemap` on a map that draws the style itself: the
      * style is then the map, beneath every layer.
@@ -109,6 +109,9 @@ export interface VectorTileLayerProps {
 }
 
 const clamp = (value: number): number => Math.min(1, Math.max(0, value));
+
+/** How far above the ground the labels are drawn. `LABEL_Z_OFFSET` in android-vectortile. */
+const LABEL_Z_OFFSET = 1000;
 
 /**
  * Draws a MapLibre vector style on any map backend, by rendering it to raster
@@ -477,15 +480,13 @@ export function VectorTileLayer({
             },
             opacity: clamp(opacityRef.current),
             visible: visibleRef.current,
-            // The ground's own value: equal values stack in the order the
-            // layers were added, and a label generation is always added after
-            // the ground it goes with and after the generation it replaces
-            // (every change that makes a ground makes labels too). A value
-            // above the ground's would lift the labels over any raster layer
-            // placed between them.
-            zIndex: zIndexRef.current,
+            // Set as it is mounted, above the generation it replaces.
+            zIndex: zIndexRef.current + LABEL_Z_OFFSET,
         });
-        setLabels((prev) => [...prev, next]);
+        setLabels((prev) => {
+            next.zIndex = zIndexRef.current + LABEL_Z_OFFSET + prev.length;
+            return [...prev, next];
+        });
         const timer = setTimeout(() => setLabels((prev) => prev.slice(-1)), HANDOVER_MS);
         return () => clearTimeout(timer);
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -493,21 +494,25 @@ export function VectorTileLayer({
 
     // Pushed onto the existing states rather than rebuilding them: opacity,
     // visibility and stacking do not change what a tile contains, so nothing
-    // has to refetch. A moved layer keeps its place among equal values, so the
-    // labels stay above the ground.
+    // has to refetch. The labels stay 1000 above the ground, the newest on top.
     useEffect(() => {
-        for (const state of [...grounds, ...labels]) {
+        for (const state of grounds) {
             state.opacity = clamp(opacity);
             state.visible = visible;
             state.zIndex = zIndex;
         }
+        labels.forEach((state, i) => {
+            state.opacity = clamp(opacity);
+            state.visible = visible;
+            state.zIndex = zIndex + LABEL_Z_OFFSET + i;
+        });
     }, [grounds, labels, opacity, visible, zIndex]);
 
     if (direct || grounds.length === 0) return null;
     return (
         <>
-            {/* Ground first: both halves share a zIndex, and equal values
-                stack in mount order, so the labels are added after the ground. */}
+            {/* Ground first: the providers that ignore zIndex stack in mount
+                order, so the labels are added after the ground. */}
             {grounds.map((state) => (
                 <RasterLayer key={state.id} state={state} />
             ))}

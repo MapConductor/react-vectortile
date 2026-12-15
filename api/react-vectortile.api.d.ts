@@ -53,10 +53,10 @@ interface VectorTileLayerProps {
     opacity?: number;
     visible?: boolean;
     /**
-     * Where the layer sits among the map's raster layers: a higher value is
-     * drawn above a lower one, and layers with the same value stack in the
-     * order they were added. The ground and the labels share it, so a raster
-     * layer placed above this one covers the labels too.
+     * Where the ground sits among the map's raster layers; a higher value is
+     * drawn above a lower one. The labels are drawn 1000 above it, so they
+     * stay over the ground of the layers around it. android-vectortile's and
+     * ios-vectortile's `zIndex` mean the same.
      *
      * Not used with `asBasemap` on a map that draws the style itself: the
      * style is then the map, beneath every layer.
