@@ -37,10 +37,23 @@ The [live demo](https://demo-react.mapconductor.com/maplibre/vector-tile/en) ren
 | `style` | — | A `style.json` URL, its raw text, or the parsed object. |
 | `tileSize` | `512` | Output tile size in pixels. |
 | `opacity` | `1` | |
+| `zIndex` | `0` | Order among raster layers; the labels share it. |
 | `visible` | `true` | |
 | `maxZoom` | `22` | |
 | `headers` | — | Sent with every source tile request — auth tokens, API keys. |
 | `onDiagnostics` | — | Reasons the style may not render as intended. |
+
+### Sources read from files
+
+Besides tile URLs, a vector source may name a file the map cannot read by itself:
+
+- `"url": "pmtiles://https://…/file.pmtiles"` — a PMTiles archive, read a range at a time.
+- `"url": "geopackage://https://…/file.gpkg"` — a GeoPackage's feature tables, each a source layer
+  named after the table, cut into tiles in the browser as the map asks for them (only the rows a
+  tile needs are read, through the table's R-tree). A relative location is read against the page.
+
+Both are served from the local tile server, so they need a secure context, and they work the same
+whether this layer rasterises the style or hands it to a map that draws it (`asBasemap`).
 
 ## Restyling
 

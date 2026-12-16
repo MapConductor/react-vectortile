@@ -15,6 +15,7 @@ import {
     PMTilesSources,
     VectorTileProvider,
     devicePixelRatioClamped,
+    serveGeoPackages,
     servePMTiles,
     styleAttributions,
     styleText,
@@ -31,6 +32,11 @@ export interface VectorTileLayerProps {
      * archive is read a range at a time, so the server has to support HTTP
      * `Range`; its zoom range and bounds come from its header unless the
      * style sets them.
+     *
+     * A source may also name a GeoPackage's feature tables --
+     * `"url": "geopackage://https://…/file.gpkg"` -- each table a source layer
+     * named after it. They are cut into vector tiles as the map asks for
+     * them, reading only the rows a tile needs.
      */
     style: string | object;
     /**
@@ -66,6 +72,16 @@ export interface VectorTileLayerProps {
     tileSize?: number;
     opacity?: number;
     visible?: boolean;
+    /**
+     * Where the ground sits among the map's raster layers; a higher value is
+     * drawn above a lower one. The labels are drawn 1000 above it, so they
+     * stay over the ground of the layers around it. android-vectortile's and
+     * ios-vectortile's `zIndex` mean the same.
+     *
+     * Not used with `asBasemap` on a map that draws the style itself: the
+     * style is then the map, beneath every layer.
+     */
+    zIndex?: number;
     maxZoom?: number;
     /**
      * Headers sent with every source tile request — auth tokens, API keys.
@@ -93,6 +109,9 @@ export interface VectorTileLayerProps {
 }
 
 const clamp = (value: number): number => Math.min(1, Math.max(0, value));
+
+/** How far above the ground the labels are drawn. `LABEL_Z_OFFSET` in android-vectortile. */
+const LABEL_Z_OFFSET = 1000;
 
 /**
  * Draws a MapLibre vector style on any map backend, by rendering it to raster
@@ -123,6 +142,7 @@ export function VectorTileLayer({
     tileSize: requestedTileSize,
     opacity = 1,
     visible = true,
+    zIndex = 0,
     maxZoom = 22,
     headers,
     onDiagnostics,
@@ -163,6 +183,8 @@ export function VectorTileLayer({
 
     const tileServer = useMemo(() => TileServerRegistry.get(), []);
     const providerRef = useRef<VectorTileProvider | null>(null);
+    /** Takes down the GeoPackage routes the rasterised style reads from. */
+    const geoPackageReleases = useRef<(() => void)[]>([]);
     const [ready, setReady] = useState(false);
 
     /**
@@ -245,10 +267,8 @@ export function VectorTileLayer({
     opacityRef.current = opacity;
     const visibleRef = useRef(visible);
     visibleRef.current = visible;
-
-    // Strictly increasing, so a replacement always stacks above what it
-    // replaces. Restyles and glyph arrivals both draw from it.
-    const labelDepth = useRef(0);
+    const zIndexRef = useRef(zIndex);
+    zIndexRef.current = zIndex;
 
     // The service worker has to be controlling the page before any tile request
     // is made, otherwise the first requests 404 before the route exists.
@@ -260,8 +280,21 @@ export function VectorTileLayer({
             tileServer.startServiceWorker('/tile-sw.js');
             await tileServer.waitForController();
 
+            const releases: (() => void)[] = [];
+            const style = await serveGeoPackages(
+                await drawnStyle(onDiagnostics),
+                headers,
+                tileServer,
+                releases,
+                onDiagnostics,
+            );
+            if (cancelled) {
+                releases.forEach((done) => done());
+                return;
+            }
+            geoPackageReleases.current = releases;
             const provider = await VectorTileProvider.create({
-                style: await drawnStyle(onDiagnostics),
+                style,
                 tileSize: pixelTileSize,
                 displayTileSize: tileSize,
                 cacheBytes: 48 * 1024 * 1024,
@@ -302,6 +335,7 @@ export function VectorTileLayer({
             tileServer.unregister(labelRoute);
             providerRef.current?.dispose();
             providerRef.current = null;
+            geoPackageReleases.current.splice(0).forEach((done) => done());
         };
         // `style` is handled by the restyle effect below, not by rebuilding.
         // `headers` and `onDiagnostics` are deliberately not dependencies: a new
@@ -323,10 +357,12 @@ export function VectorTileLayer({
                 // not), so the archives are read here and their tiles served
                 // from the local tile server, the same way on every map.
                 // Opening an archive reads it, so the style is shown once that
-                // is done.
-                const shown = PMTilesSources.mayName(document)
-                    ? await servePMTiles(document, headers, tileServer, releases)
-                    : document;
+                // is done. `geopackage://` sources: no map reads them, so the
+                // same.
+                const withGeoPackages = await serveGeoPackages(document, headers, tileServer, releases, onDiagnostics);
+                const shown = PMTilesSources.mayName(withGeoPackages)
+                    ? await servePMTiles(withGeoPackages, headers, tileServer, releases)
+                    : withGeoPackages;
                 if (cancelled) {
                     release();
                     return;
@@ -362,9 +398,16 @@ export function VectorTileLayer({
         appliedStyleKey.current = drawnKey;
 
         let cancelled = false;
+        const releases: (() => void)[] = [];
         drawnStyle(onDiagnostics)
+            .then((document) => serveGeoPackages(document, headers, tileServer, releases, onDiagnostics))
             .then((document) => provider.setStyle(document))
             .then((diagnostics) => {
+                // The routes the previous style read from go once the tiles
+                // drawn from them have been replaced.
+                const previous = geoPackageReleases.current;
+                geoPackageReleases.current = releases;
+                setTimeout(() => previous.forEach((done) => done()), HANDOVER_MS);
                 if (cancelled) return;
                 if (diagnostics.length > 0) onDiagnostics?.(diagnostics);
                 setCredits(provider.attributions.map((attribution) => ({ attribution })));
@@ -404,7 +447,7 @@ export function VectorTileLayer({
             },
             opacity: clamp(opacityRef.current),
             visible: visibleRef.current,
-            zIndex: 0,
+            zIndex: zIndexRef.current,
         });
         setGrounds((prev) => [...prev, next]);
         const timer = setTimeout(() => setGrounds((prev) => prev.slice(-1)), HANDOVER_MS);
@@ -413,12 +456,11 @@ export function VectorTileLayer({
     }, [ready, styleVersion, credits, tileSize, pixelTileSize, declaredTileSize, maxZoom, groundRoute]);
 
     /**
-     * The labels: replaced on a restyle and on every glyph arrival, always
-     * above the ground and above the generation it takes over from.
+     * The labels: replaced on a restyle and on every glyph arrival, added
+     * after the ground and after the generation they take over from.
      */
     useEffect(() => {
         if (!ready) return;
-        labelDepth.current += 1;
         const next = createRasterLayerState({
             id: `${labelRoute}-s${styleVersion}-g${glyphGeneration}`,
             source: {
@@ -438,28 +480,39 @@ export function VectorTileLayer({
             },
             opacity: clamp(opacityRef.current),
             visible: visibleRef.current,
-            zIndex: 1000 + labelDepth.current,
+            // Set as it is mounted, above the generation it replaces.
+            zIndex: zIndexRef.current + LABEL_Z_OFFSET,
         });
-        setLabels((prev) => [...prev, next]);
+        setLabels((prev) => {
+            next.zIndex = zIndexRef.current + LABEL_Z_OFFSET + prev.length;
+            return [...prev, next];
+        });
         const timer = setTimeout(() => setLabels((prev) => prev.slice(-1)), HANDOVER_MS);
         return () => clearTimeout(timer);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [ready, styleVersion, glyphGeneration, credits, tileSize, pixelTileSize, declaredTileSize, maxZoom, labelRoute]);
 
-    // Pushed onto the existing states rather than rebuilding them: opacity and
-    // visibility do not change what a tile contains, so nothing has to refetch.
+    // Pushed onto the existing states rather than rebuilding them: opacity,
+    // visibility and stacking do not change what a tile contains, so nothing
+    // has to refetch. The labels stay 1000 above the ground, the newest on top.
     useEffect(() => {
-        for (const state of [...grounds, ...labels]) {
+        for (const state of grounds) {
             state.opacity = clamp(opacity);
             state.visible = visible;
+            state.zIndex = zIndex;
         }
-    }, [grounds, labels, opacity, visible]);
+        labels.forEach((state, i) => {
+            state.opacity = clamp(opacity);
+            state.visible = visible;
+            state.zIndex = zIndex + LABEL_Z_OFFSET + i;
+        });
+    }, [grounds, labels, opacity, visible, zIndex]);
 
     if (direct || grounds.length === 0) return null;
     return (
         <>
             {/* Ground first: the providers that ignore zIndex stack in mount
-                order, so the labels have to be added after the ground. */}
+                order, so the labels are added after the ground. */}
             {grounds.map((state) => (
                 <RasterLayer key={state.id} state={state} />
             ))}
