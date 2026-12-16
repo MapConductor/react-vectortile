@@ -1,6 +1,6 @@
 {
   "name": "@mapconductor/react-vectortile",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Render MapLibre vector styles as raster tiles on any MapConductor backend",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -37,7 +37,7 @@
   },
   "dependencies": {
     "@mapconductor/js-sdk-core": "^0.5.0",
-    "@mapconductor/js-sdk-react": "^0.5.0",
+    "@mapconductor/js-sdk-react": "^0.6.0",
     "@mapconductor/js-vectorstyle": "^0.5.0",
     "@mapconductor/js-vectortile": "^0.6.0"
   },
