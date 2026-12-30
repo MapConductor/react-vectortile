@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
     TileServerRegistry,
     createRasterLayerState,
@@ -6,19 +6,22 @@ import {
     RasterTilePreferenceKey,
     VectorStyleSupportKey,
     type AttributionRule,
+    type GeoPoint,
     type RasterLayerState,
 } from '@mapconductor/js-sdk-core';
-import { RasterLayer, useMapServiceRegistry } from '@mapconductor/js-sdk-react';
+import { MapContext, RasterLayer, mapContextInternal, useMapServiceRegistry } from '@mapconductor/js-sdk-react';
 import {
     HANDOVER_MS,
     PMTILES_RELEASE_MS,
     PMTilesSources,
     VectorTileProvider,
     devicePixelRatioClamped,
+    geoPackageFeatureAt,
     serveGeoPackages,
     servePMTiles,
     styleAttributions,
     styleText,
+    type VectorTileFeature,
 } from '@mapconductor/js-vectortile';
 import { NO_STYLE_RULES, type StyleRules } from '@mapconductor/js-vectorstyle';
 
@@ -95,6 +98,15 @@ export interface VectorTileLayerProps {
      */
     onDiagnostics?: (messages: string[]) => void;
     /**
+     * Told of the feature a map click hits in a `geopackage://` source, and
+     * where: the style's layers from the top down, each feature table read
+     * through its spatial index near the point. Map clicks are not taken: the
+     * map's own `onMapClick` still runs, first. Other sources (PMTiles, tile
+     * URLs) have no features to read here. android-vectortile's and
+     * ios-vectortile's `onClick` mean the same.
+     */
+    onClick?: (feature: VectorTileFeature, position: GeoPoint) => void;
+    /**
      * The style is the basemap, not a layer over one.
      *
      * On a map that renders vector styles itself (MapLibre, Mapbox, MapTiler
@@ -146,8 +158,39 @@ export function VectorTileLayer({
     maxZoom = 22,
     headers,
     onDiagnostics,
+    onClick,
     asBasemap = false,
 }: VectorTileLayerProps): React.ReactElement | null {
+    // Map clicks: the feature of a geopackage:// source under the point, read
+    // after the map's own onMapClick (addMapClickObserver does not take them).
+    const mapContext = useContext(MapContext);
+    const clickController = mapContext ? mapContextInternal(mapContext).controller : null;
+    const clickRef = useRef({ onClick, style, headers, onDiagnostics });
+    clickRef.current = { onClick, style, headers, onDiagnostics };
+    const listensToClicks = onClick !== undefined;
+    useEffect(() => {
+        if (!clickController || !listensToClicks) return;
+        let generation = 0;
+        const stop = clickController.addMapClickObserver?.((point) => {
+            const { style: current, headers: currentHeaders } = clickRef.current;
+            const zoom = mapContext?.state?.cameraPosition.zoom;
+            if (current === undefined || zoom === undefined) return;
+            // Only the latest click is answered.
+            const mine = ++generation;
+            void geoPackageFeatureAt(current, currentHeaders, point.longitude, point.latitude, zoom)
+                .then((feature) => {
+                    if (feature && mine === generation) clickRef.current.onClick?.(feature, point);
+                })
+                .catch((error: unknown) => {
+                    clickRef.current.onDiagnostics?.([`the clicked feature could not be read: ${String(error)}`]);
+                });
+        });
+        return () => {
+            generation++;
+            stop?.();
+        };
+    }, [clickController, listensToClicks, mapContext]);
+
     const routeId = useMemo(
         () => `vectortile-${Math.random().toString(36).slice(2, 10)}`,
         [],

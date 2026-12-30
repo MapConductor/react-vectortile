@@ -1,6 +1,8 @@
 import React from 'react';
+import { GeoPoint } from '@mapconductor/js-sdk-core';
+import { VectorTileFeature } from '@mapconductor/js-vectortile';
+export { VectorTileFeature, VectorTileRasteriser, VectorTileRasteriserOptions } from '@mapconductor/js-vectortile';
 import { StyleRules } from '@mapconductor/js-vectorstyle';
-export { VectorTileRasteriser, VectorTileRasteriserOptions } from '@mapconductor/js-vectortile';
 
 interface VectorTileLayerProps {
     /**
@@ -75,6 +77,15 @@ interface VectorTileLayerProps {
      */
     onDiagnostics?: (messages: string[]) => void;
     /**
+     * Told of the feature a map click hits in a `geopackage://` source, and
+     * where: the style's layers from the top down, each feature table read
+     * through its spatial index near the point. Map clicks are not taken: the
+     * map's own `onMapClick` still runs, first. Other sources (PMTiles, tile
+     * URLs) have no features to read here. android-vectortile's and
+     * ios-vectortile's `onClick` mean the same.
+     */
+    onClick?: (feature: VectorTileFeature, position: GeoPoint) => void;
+    /**
      * The style is the basemap, not a layer over one.
      *
      * On a map that renders vector styles itself (MapLibre, Mapbox, MapTiler
@@ -110,7 +121,7 @@ interface VectorTileLayerProps {
  * <VectorTileLayer style="https://example.com/style.json" opacity={0.9} />
  * ```
  */
-declare function VectorTileLayer({ style, rules, tileSize: requestedTileSize, opacity, visible, zIndex, maxZoom, headers, onDiagnostics, asBasemap, }: VectorTileLayerProps): React.ReactElement | null;
+declare function VectorTileLayer({ style, rules, tileSize: requestedTileSize, opacity, visible, zIndex, maxZoom, headers, onDiagnostics, onClick, asBasemap, }: VectorTileLayerProps): React.ReactElement | null;
 
 export { VectorTileLayer };
 export type { VectorTileLayerProps };
