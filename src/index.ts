@@ -3,5 +3,6 @@
 // the React VectorTileLayer.
 export { VectorTileLayer } from './VectorTileLayer';
 export type { VectorTileLayerProps } from './VectorTileLayer';
+export type { VectorTileFeature } from '@mapconductor/js-vectortile';
 export { VectorTileRasteriser } from '@mapconductor/js-vectortile';
 export type { VectorTileRasteriserOptions } from '@mapconductor/js-vectortile';
